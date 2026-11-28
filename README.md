@@ -12,7 +12,8 @@ every substantive operator reply.
   `503 {"summary": null, "error": "...", "attempts": n}`.
 - `GET /health` — liveness plus the active backend name/mode.
 
-Default listen address: `127.0.0.1:9202`.
+Default listen address: `127.0.0.1:9203` (9202 is occupied by
+oddbeaker-stt on the shared host).
 
 ## Backends
 
@@ -82,14 +83,14 @@ Sources (later wins): built-in defaults → JSON file
 | `TTS_SUMMARIZER_HUB_KEY_ENV` | optional explicit hub-key env var name |
 | `TTS_SUMMARIZER_PROVIDER_HINT` | e.g. `venice`, `openai` — disambiguates hub keys |
 | `TTS_SUMMARIZER_API_KEY` | only honored in `explicit` mode (and optional for local) |
-| `TTS_SUMMARIZER_HOST` / `_PORT` | listen address (default `127.0.0.1:9202`) |
+| `TTS_SUMMARIZER_HOST` / `_PORT` | listen address (default `127.0.0.1:9203`) |
 
 ## Running
 
 ```sh
 pip install -e .[dev]
 pytest                       # unit tests, no network
-tts-summarizer               # serves 127.0.0.1:9202
+tts-summarizer               # serves 127.0.0.1:9203
 ```
 
 Example remote-with-hub-key config:

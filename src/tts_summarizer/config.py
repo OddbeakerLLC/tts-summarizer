@@ -96,7 +96,7 @@ class Config:
     remote: RemoteBackendConfig = field(default_factory=RemoteBackendConfig)
     validation: ValidationConfig = field(default_factory=ValidationConfig)
     host: str = "127.0.0.1"
-    port: int = 9202
+    port: int = 9203  # 9202 is taken by oddbeaker-stt on the shared host
 
     # -- loading ------------------------------------------------------------
 
