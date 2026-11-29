@@ -90,11 +90,21 @@ class ValidationConfig:
 
 
 @dataclass
+class NormalizationConfig:
+    # "rules" (default): deterministic pattern rewriting only, no model.
+    # "rules+llm": rules first, then an LLM polish pass via the backend.
+    # "llm": the model does the normalization; on backend failure the
+    #        original text is passed through unchanged (never a 503).
+    mode: str = "rules"
+
+
+@dataclass
 class Config:
     backend: str = "local"  # "local" | "remote"
     local: LocalBackendConfig = field(default_factory=LocalBackendConfig)
     remote: RemoteBackendConfig = field(default_factory=RemoteBackendConfig)
     validation: ValidationConfig = field(default_factory=ValidationConfig)
+    normalization: NormalizationConfig = field(default_factory=NormalizationConfig)
     host: str = "127.0.0.1"
     port: int = 9203  # 9202 is taken by oddbeaker-stt on the shared host
 
@@ -210,6 +220,15 @@ def _apply_dict(cfg: Config, data: dict[str, Any]) -> None:
             if key in validation:
                 setattr(cfg.validation, key, int(validation[key]))
 
+    normalization = data.get("normalization") or {}
+    if isinstance(normalization, dict) and "mode" in normalization:
+        cfg.normalization.mode = str(normalization["mode"]).strip().lower()
+    if cfg.normalization.mode not in ("rules", "rules+llm", "llm"):
+        raise ConfigError(
+            f"unknown normalization.mode {cfg.normalization.mode!r} "
+            "(expected 'rules', 'rules+llm' or 'llm')"
+        )
+
     if "host" in data:
         cfg.host = str(data["host"])
     if "port" in data:
@@ -245,3 +264,11 @@ def _apply_env(cfg: Config, env: dict[str, str]) -> None:
         cfg.host = env["TTS_SUMMARIZER_HOST"]
     if env.get("TTS_SUMMARIZER_PORT"):
         cfg.port = int(env["TTS_SUMMARIZER_PORT"])
+
+    if env.get("TTS_SUMMARIZER_NORMALIZE_MODE"):
+        cfg.normalization.mode = env["TTS_SUMMARIZER_NORMALIZE_MODE"].strip().lower()
+    if cfg.normalization.mode not in ("rules", "rules+llm", "llm"):
+        raise ConfigError(
+            f"unknown normalization mode {cfg.normalization.mode!r} "
+            "(expected 'rules', 'rules+llm' or 'llm')"
+        )

@@ -1,4 +1,4 @@
-"""HTTP service: POST /summarize.
+"""HTTP service: POST /summarize, POST /normalize.
 
 Contract (unchanged by backend choice — the validation layer is
 provider-agnostic):
@@ -14,6 +14,13 @@ Failure behavior: invalid/garbage model output is retried once
 (configurable); if the retry also fails validation the service returns
 503 and the hub falls back to writing the summary inline. The service
 never returns a malformed summary with a 200.
+
+POST /normalize rewrites TTS-hostile tokens (decimals, times, dates,
+slashes, abbreviations, symbols) into spoken words. It never fails
+synthesis: with ``normalization.mode: rules`` it is purely deterministic;
+with ``rules+llm``/``llm`` a model pass runs through the same backend
+abstraction, and if the backend is unavailable the rules output (or the
+original text in ``llm`` mode) is returned unchanged with a 200.
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ from pydantic import BaseModel
 
 from .backends import Backend, build_backend, sanitize_candidate
 from .config import Config, ConfigError
+from .normalize import NORMALIZE_SYSTEM_PROMPT, normalize_text
 from .validate import is_garbage, validate_summary
 
 log = logging.getLogger("tts_summarizer")
@@ -102,6 +110,45 @@ def create_app(cfg: Config | None = None, backend: Backend | None = None) -> Fas
             status_code=503,
             detail={"summary": None, "error": last_reason, "attempts": attempts},
         )
+
+    @app.post("/normalize")
+    async def normalize(req: SummarizeRequest) -> dict:
+        body = req.text or ""
+        if not body.strip():
+            raise HTTPException(status_code=400, detail="text is required")
+        if len(body) > 60_000:
+            raise HTTPException(status_code=413, detail="text too large")
+
+        mode = cfg.normalization.mode
+        ruled = normalize_text(body)
+        if mode == "rules":
+            return {"text": ruled, "backend": None, "mode": mode,
+                    "changed": ruled != body, "degraded": False}
+
+        # Model-assisted modes. The model never gets to fail synthesis:
+        # any backend error or unusable output degrades gracefully.
+        source = body if mode == "llm" else ruled
+        max_tokens = max(256, min(4000, len(source) // 3))
+        try:
+            raw = await state["backend"].complete(
+                source, max_tokens=max_tokens, system_prompt=NORMALIZE_SYSTEM_PROMPT,
+            )
+        except Exception as exc:  # backend/network failure -> degrade
+            log.warning("normalize backend error (%s): %s", mode, exc)
+            raw = None
+        candidate = sanitize_candidate(raw) if raw else ""
+        usable = (
+            bool(candidate)
+            and not is_garbage(candidate)
+            and 0.25 * len(source) <= len(candidate) <= 3 * len(source) + 64
+        )
+        if usable:
+            return {"text": candidate, "backend": state["backend"].name,
+                    "mode": mode, "changed": candidate != body, "degraded": False}
+
+        fallback = ruled if mode == "rules+llm" else body
+        return {"text": fallback, "backend": None, "mode": mode,
+                "changed": fallback != body, "degraded": True}
 
     return app
 

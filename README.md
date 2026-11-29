@@ -10,10 +10,59 @@ every substantive operator reply.
 - `POST /summarize` — `{"text": "<reply body>"}` →
   `200 {"summary": "...", "backend": "...", "attempts": n}` or
   `503 {"summary": null, "error": "...", "attempts": n}`.
+- `POST /normalize` — `{"text": "<raw text>"}` →
+  `200 {"text": "<TTS-friendly text>", "backend": "...|null", "mode": "...", "changed": bool, "degraded": bool}`.
+  Never returns an error for model problems (see below).
 - `GET /health` — liveness plus the active backend name/mode.
 
 Default listen address: `127.0.0.1:9203` (9202 is occupied by
 oddbeaker-stt on the shared host).
+
+## Text normalization (`POST /normalize`)
+
+Second capability alongside summarization: a TTS client sends raw text
+and gets back TTS-friendly spoken prose — things TTS engines read badly
+are rewritten into spoken words.
+
+Pattern classes covered by the rule layer (deterministic, no model):
+
+- **decimal numbers / versions** — `3.14` → `3 point 14`, `0.05` →
+  `0 point 0 5`, `1.2.3` → `1 point 2 point 3`;
+- **times & timestamps, time-of-day vs durations** — `3:45 pm` →
+  `3 45 pm`, `9:05 a.m.` → `9 oh 5 am`, `at 9:00` → `at 9`, `14:30` →
+  `14 30`; `1:30:00` → `1 hour 30 minutes`, `for 1:30` / `lasted 2:15` /
+  `1:30 long` → hours+minutes (context heuristics), `2h30m` →
+  `2 hours 30 minutes`, `45 min`, `30s`, `3d` (3D-graphics contexts
+  like "3d printing" are left alone);
+- **dates** — `2026-11-28` and `11/28/2026` → `November 28 2026`
+  (invalid dates like `13/45/2026` are left untouched);
+- **slash-separated tokens** — `24/7` → `24 7`, `and/or` → `and or`,
+  `w/` → `with`, `w/o` → `without`, `input/output` → `input slash output`,
+  fractions `1/2` → `one half`, `3/4` → `three quarters`;
+- **abbreviations** — `e.g.` → `for example`, `i.e.` → `that is`,
+  `etc.` → `etcetera`, `vs.` → `versus`, `approx.` → `approximately`,
+  `Dr.`/`Mr.`/`Mrs.`/`Ms.`/`Prof.`, `No. 5` → `number 5`, `Fig.` → `figure`;
+- **symbols** — `$40` → `40 dollars`, `€`/`£` likewise, `50%` →
+  `50 percent`, `&` → `and`, `20°C` → `20 degrees Celsius`, `98°F` →
+  `98 degrees Fahrenheit`.
+
+### Normalization modes (`normalization.mode`)
+
+| mode | behavior |
+| --- | --- |
+| `rules` (default) | deterministic rule layer only; the model is never called |
+| `rules+llm` | rules first, then an LLM polish pass through the backend |
+| `llm` | the model does the normalization from raw text |
+
+The LLM pass is **pluggable across both backends** (local llama.cpp and
+remote hub-credential — same `backend` selection as summarization) and
+**degrades gracefully**: if the backend is unavailable or returns
+unusable output, `rules+llm` returns the rule-normalized text and `llm`
+passes the original text through unchanged — always a 200, so a broken
+model can never fail synthesis. The response's `degraded: true` flag
+says the model pass did not contribute.
+
+Env var: `TTS_SUMMARIZER_NORMALIZE_MODE` (`rules` | `rules+llm` | `llm`).
 
 ## Backends
 
@@ -83,6 +132,7 @@ Sources (later wins): built-in defaults → JSON file
 | `TTS_SUMMARIZER_HUB_KEY_ENV` | optional explicit hub-key env var name |
 | `TTS_SUMMARIZER_PROVIDER_HINT` | e.g. `venice`, `openai` — disambiguates hub keys |
 | `TTS_SUMMARIZER_API_KEY` | only honored in `explicit` mode (and optional for local) |
+| `TTS_SUMMARIZER_NORMALIZE_MODE` | `rules` (default), `rules+llm`, or `llm` |
 | `TTS_SUMMARIZER_HOST` / `_PORT` | listen address (default `127.0.0.1:9203`) |
 
 ## Running

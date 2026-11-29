@@ -39,8 +39,9 @@ class Backend(ABC):
     name: str = "abstract"
 
     @abstractmethod
-    async def complete(self, user_text: str, *, max_tokens: int = 220) -> str:
-        """Return raw model output for the summarization prompt."""
+    async def complete(self, user_text: str, *, max_tokens: int = 220,
+                       system_prompt: str = SYSTEM_PROMPT) -> str:
+        """Return raw model output for the given prompt."""
 
 
 class OpenAICompatBackend(Backend):
@@ -54,11 +55,12 @@ class OpenAICompatBackend(Backend):
         self.api_key = api_key
         self.timeout_s = timeout_s
 
-    async def complete(self, user_text: str, *, max_tokens: int = 220) -> str:
+    async def complete(self, user_text: str, *, max_tokens: int = 220,
+                       system_prompt: str = SYSTEM_PROMPT) -> str:
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_text},
             ],
             "max_tokens": max_tokens,
